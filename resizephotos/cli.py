@@ -1,0 +1,32 @@
+"""Command line for Resize Photos: resize copies into 'Resized copies', or undo."""
+import argparse
+from pathlib import Path
+
+from . import core
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="resizephotos", description="Make smaller copies of photos. Originals are never changed.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("resize", help="make resized copies")
+    r.add_argument("folder", type=Path)
+    r.add_argument("--preset", choices=sorted(core.PRESETS), default="email")
+    r.add_argument("--include-cloud", action="store_true")
+    u = sub.add_parser("undo", help="delete only the copies this tool made (verified by checksum)")
+    u.add_argument("out_dir", type=Path)
+    a = p.parse_args(argv)
+    if a.cmd == "resize":
+        core.check_folder_safe(a.folder)
+        res = core.scan([a.folder], include_cloud=a.include_cloud)
+        _, mode, amount = core.PRESETS[a.preset]
+        out = a.folder / core.OUTPUT_FOLDER_NAME
+        s = core.convert(res.files, out, mode, amount)
+        print(f"Resized {s.converted}, already small {s.already_small}, failed {s.failed}. Copies in: {out}")
+        return 1 if s.failed else 0
+    s = core.undo(a.out_dir)
+    print(f"Removed {s.removed}; kept (changed {s.kept_changed}, missing {s.kept_missing}, foreign {s.kept_foreign}).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
