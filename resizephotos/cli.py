@@ -14,7 +14,19 @@ def main(argv=None) -> int:
     r.add_argument("--include-cloud", action="store_true")
     u = sub.add_parser("undo", help="delete only the copies this tool made (verified by checksum)")
     u.add_argument("out_dir", type=Path)
-    a = p.parse_args(argv)
+    w = sub.add_parser("ui", help="open the window (default)")
+    w.add_argument("--no-browser", action="store_true")
+    a = p.parse_args(argv or ["ui"])
+    if a.cmd == "ui":
+        from . import server
+        app, url = server.start(open_browser=not a.no_browser)
+        print("Resize Photos is running. Keep this window open. Close it to quit.", flush=True)
+        print(url, flush=True)
+        try:
+            app.server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return 0
     if a.cmd == "resize":
         core.check_folder_safe(a.folder)
         res = core.scan([a.folder], include_cloud=a.include_cloud)
@@ -30,3 +42,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
