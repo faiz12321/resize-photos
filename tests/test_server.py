@@ -1,3 +1,4 @@
+import os
 import json
 import threading
 import urllib.error
@@ -59,5 +60,5 @@ def test_full_flow_and_undo(app, tmp_path):
 def test_bad_inputs_are_clear_errors(app, tmp_path):
     a, url = app
     assert post(url, "/api/resize", {"folder": str(tmp_path)}, a.key)[0] == 400
-    assert post(url, "/api/scan", {"folder": "C:\\" if False else "/"}, a.key)[0] == 400
+    assert post(url, "/api/scan", {"folder": os.path.abspath(os.sep)}, a.key)[0] == 400
     assert post(url, "/api/undo", {"folder": str(tmp_path)}, a.key)[0] == 400
