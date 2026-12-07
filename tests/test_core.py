@@ -46,10 +46,14 @@ class TestScan(TempDirsTest):
         self.assertEqual(res.files, [])
 
     def test_refuses_drive_root(self):
+        import os
+        import sys
+        root = Path(os.path.abspath(os.sep))
         with self.assertRaises(core.UnsafePathError):
-            core.scan([Path("/")])
+            core.scan([root])
+        system = Path(os.environ.get("SystemRoot", r"C:\Windows")) if sys.platform == "win32" else Path("/etc")
         with self.assertRaises(core.UnsafePathError):
-            core.scan([Path("/etc")])
+            core.scan([system])
 
     def test_skips_symlinked_dirs(self):
         real = self.tmp / "real"
@@ -233,3 +237,4 @@ class TestUndo(TempDirsTest):
 
 if __name__ == "__main__":
     unittest.main()
+
