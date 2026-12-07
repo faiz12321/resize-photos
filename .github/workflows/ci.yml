@@ -23,10 +23,10 @@ jobs:
       - name: Unit, safety and window tests
         shell: bash
         run: |
-          python -m pytest -v > test-out.txt 2>&1
-          rc=$?
-          { echo "### Tests on ${{ matrix.os }}"; echo '```'; tail -3 test-out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          tail -60 test-out.txt
+          set +e
+          python -m pytest -v -rA 2>&1 | tee test-out.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### Tests on ${{ matrix.os }} (exit $rc)"; echo '```'; grep -E "FAILED|ERROR|passed|failed" test-out.txt | head -30; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: Smoke test from source
         run: python tests/smoke_exe.py "python run.py"
