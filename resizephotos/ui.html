@@ -1,41 +1,91 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Resize Photos</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#070b16;--card:#0f1730;--ink:#e8f0ff;--dim:#9db0d6;--glow:#35e0ff;--ok:#5dffb0;--bad:#ff6b8a}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% 0,#13224a,var(--bg) 60%);color:var(--ink);font:20px/1.55 "Segoe UI",system-ui,sans-serif;min-height:100vh}
-main{max-width:760px;margin:0 auto;padding:32px 20px 60px}
-h1{font-size:2.2rem;margin:0 0 4px;text-shadow:0 0 18px var(--glow)}p.sub{color:var(--dim);margin:0 0 24px}
-.card{background:var(--card);border:1px solid #23346b;border-radius:16px;padding:20px;margin:16px 0;box-shadow:0 0 24px #35e0ff22}
-label{display:block;margin:10px 0 6px;font-weight:600}
-input[type=text]{width:100%;padding:12px;font-size:1rem;border-radius:10px;border:1px solid #2c4390;background:#0a1128;color:var(--ink)}
-.opt{display:flex;gap:10px;align-items:center;margin:8px 0;cursor:pointer}.opt input{width:22px;height:22px}
-button{font-size:1.05rem;padding:12px 22px;border-radius:12px;border:1px solid var(--glow);background:#0c2a44;color:var(--ink);cursor:pointer;margin:8px 8px 0 0;box-shadow:0 0 14px #35e0ff55}
-button:hover{background:#12406a}button.quiet{border-color:#3a4b80;box-shadow:none;background:#111a38}
-#msg{white-space:pre-wrap;min-height:2em}.ok{color:var(--ok)}.bad{color:var(--bad)}.dim{color:var(--dim);font-size:.9em}
-</style></head><body><main>
-<h1>Resize Photos</h1><p class="sub">Make smaller copies of your pictures. Your originals are never changed.</p>
-<div class="card"><label for="folder">Folder with your photos</label>
-<input type="text" id="folder" placeholder="C:\Users\You\Pictures\Holiday">
-<label class="opt"><input type="checkbox" id="cloud"> Include OneDrive / Dropbox folders (off by default)</label>
-<label for="preset">New size</label><div id="presets"></div>
-<button id="check" class="quiet">Check the folder</button><button id="go">Make smaller copies</button>
-</div>
-<div class="card"><div id="msg" aria-live="polite">Pick a folder and a size to begin.</div></div>
-<div class="card"><b>Changed your mind?</b><p class="dim">Undo deletes only the copies this tool made (checked by checksum). Anything you edited or added in "Resized copies" stays.</p>
-<button id="undo" class="quiet">Undo: delete my resized copies</button></div>
-</main><script>
+:root{--void:#05030a;--panel:#0d0a16;--line:#2a2140;--ink:#f3efff;--dim:#8f84b3;--acid:#c6ff3d;--hot:#ff3d9a;--amber:#ffb23d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--void);color:var(--ink);font:18px/1.5 Consolas,"Cascadia Mono","Courier New",monospace;min-height:100vh;overflow-x:hidden;
+background-image:linear-gradient(transparent 95%,#ffffff06 95%),linear-gradient(90deg,transparent 95%,#ffffff05 95%);background-size:32px 32px}
+body:before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg,#0000 0 2px,#00000055 2px 3px);pointer-events:none;z-index:9}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:1px solid var(--line);letter-spacing:.2em;text-transform:uppercase;font-size:.8rem;color:var(--dim)}
+header b{color:var(--acid);letter-spacing:.3em}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--acid);box-shadow:0 0 10px var(--acid);margin-right:8px;animation:p 2s infinite}
+@keyframes p{50%{opacity:.3}}
+main{display:grid;grid-template-columns:1fr 360px;gap:0;max-width:1180px;margin:0 auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.stage{padding:28px;display:flex;flex-direction:column;align-items:center}
+h1{margin:0 0 6px;font-size:1.1rem;letter-spacing:.35em;text-transform:uppercase;color:var(--ink);align-self:flex-start}
+h1 em{font-style:normal;color:var(--hot)}
+.tag{align-self:flex-start;color:var(--dim);margin:0 0 18px;font-size:.9rem}
+.src{width:100%;display:flex;align-items:center;border:1px solid var(--line);background:var(--panel);padding:4px 14px}
+.src span{color:var(--acid);margin-right:10px;font-weight:700}
+.src input{flex:1;background:none;border:0;outline:0;color:var(--ink);font:inherit;padding:12px 0}
+.src:focus-within{border-color:var(--acid);box-shadow:0 0 0 1px var(--acid),0 0 24px #c6ff3d33}
+.lens{position:relative;width:min(440px,86vw);aspect-ratio:1;margin:26px 0 10px}
+.lens svg{width:100%;height:100%;overflow:visible}
+.ring{fill:none;stroke:#3a2d63;stroke-width:2;cursor:pointer;transition:.25s}
+.ring:hover{stroke:var(--amber)}
+.ring.on{stroke:var(--acid);stroke-width:5;filter:drop-shadow(0 0 8px var(--acid))}
+.ticks{fill:none;stroke:#3a2d63;stroke-dasharray:2 10;stroke-width:12;animation:spin 60s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+.rlabel{fill:var(--dim);font-size:11px;letter-spacing:.25em;text-anchor:middle;pointer-events:none}
+.rlabel.on{fill:var(--acid)}
+.core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center}
+.core .big{font-size:2.2rem;font-weight:700;color:var(--ink);text-shadow:0 0 18px var(--hot)}
+.core .sm{color:var(--dim);letter-spacing:.3em;font-size:.75rem;text-transform:uppercase}
+.frame{margin:14px auto 0;border:2px solid var(--acid);box-shadow:0 0 14px #c6ff3d55;transition:.35s;background:linear-gradient(135deg,#ff3d9a22,#c6ff3d22)}
+.btns{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+button{font:inherit;letter-spacing:.2em;text-transform:uppercase;font-size:.9rem;padding:14px 26px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)}
+button:hover{border-color:var(--amber);color:var(--amber)}
+button.go{background:var(--acid);color:#10150a;border-color:var(--acid);font-weight:700;box-shadow:0 0 28px #c6ff3d55}
+button.go:hover{background:#dcff7a;color:#10150a}
+aside{border-left:1px solid var(--line);padding:28px;background:#0a0713}
+@media(max-width:900px){aside{border-left:0;border-top:1px solid var(--line)}}
+aside h2{margin:0 0 14px;font-size:.8rem;letter-spacing:.3em;color:var(--dim);text-transform:uppercase;font-weight:400}
+.row{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:8px 0}
+.row b{color:var(--acid)}
+#msg{white-space:pre-wrap;min-height:5.5em;margin:14px 0;padding:14px;border-left:3px solid var(--amber);background:var(--panel)}
+#msg.ok{border-color:var(--acid)}#msg.bad{border-color:var(--hot);color:#ffd0e6}
+.safe{color:var(--dim);font-size:.85rem;margin-top:18px}
+.safe i{color:var(--acid);font-style:normal}
+.opt{display:flex;gap:10px;align-items:center;margin:14px 0;cursor:pointer;color:var(--dim);font-size:.9rem}
+.opt input{accent-color:var(--hot);width:18px;height:18px}
+</style></head><body>
+<header><div><span class="dot"></span><b>RESIZE//PHOTOS</b></div><div>LOCAL ONLY &middot; ORIGINALS READ-ONLY</div></header>
+<main>
+<section class="stage">
+<h1>Resize <em>Photos</em></h1><p class="tag">Shrink a whole folder. Your originals are never touched.</p>
+<label class="src"><span>SOURCE &gt;</span><input type="text" id="folder" placeholder="C:\Users\You\Pictures\Holiday" aria-label="Folder with your photos"></label>
+<div class="lens"><svg viewBox="0 0 400 400" id="svg" role="radiogroup" aria-label="New size">
+<circle class="ticks" cx="200" cy="200" r="190"/></svg>
+<div class="core"><div class="sm" id="lbl">Target</div><div class="big" id="big">1600 px</div><div class="sm" id="sub">longest side</div></div></div>
+<div class="frame" id="frame"></div>
+<div class="btns"><button id="check">Scan</button><button id="go" class="go">Engage</button><button id="undo">Revert</button></div>
+</section>
+<aside><h2>Telemetry</h2>
+<div class="row"><span>Photos found</span><b id="t_n">--</b></div>
+<div class="row"><span>Size on disk</span><b id="t_s">--</b></div>
+<div class="row"><span>Skipped (cloud / links)</span><b id="t_k">--</b></div>
+<label class="opt"><input type="checkbox" id="cloud"> Include OneDrive / Dropbox folders</label>
+<h2>Console</h2><div id="msg" aria-live="polite">Awaiting source. Point at a folder, pick a ring, press Engage.</div>
+<div class="safe"><i>&#10003;</i> Copies go to a new "Resized copies" folder.<br><i>&#10003;</i> Nothing is overwritten.<br><i>&#10003;</i> Revert removes only its own verified copies.</div>
+</aside></main>
+<script>
 const KEY="__KEY__",PRESETS=__PRESETS__;
 const $=id=>document.getElementById(id),msg=(t,c)=>{$("msg").textContent=t;$("msg").className=c||""};
-const box=$("presets");let first=true;
-for(const[k,v]of Object.entries(PRESETS)){const l=document.createElement("label");l.className="opt";l.innerHTML=`<input type="radio" name="p" value="${k}" ${first?"checked":""}> <span></span>`;l.querySelector("span").textContent=v;box.appendChild(l);first=false}
-async function api(path,extra){const body=Object.assign({folder:$("folder").value,include_cloud:$("cloud").checked,preset:(document.querySelector("input[name=p]:checked")||{}).value},extra||{});
+const INFO={email:["1600 px","longest side",36],web:["2560 px","longest side",24],half:["50 %","of original size",14]};
+const ORDER=["half","web","email"],R={half:170,web:135,email:100};let cur="email";
+const svg=$("svg"),NS="http://www.w3.org/2000/svg";
+for(const k of ORDER){if(!PRESETS[k])continue;const c=document.createElementNS(NS,"circle");c.setAttribute("cx",200);c.setAttribute("cy",200);c.setAttribute("r",R[k]);c.setAttribute("class","ring");c.setAttribute("role","radio");c.setAttribute("tabindex","0");c.dataset.k=k;c.setAttribute("aria-label",PRESETS[k]);
+ c.onclick=()=>pick(k);c.onkeydown=e=>{if(e.key==="Enter"||e.key===" ")pick(k)};svg.appendChild(c);
+ const t=document.createElementNS(NS,"text");t.setAttribute("x",200);t.setAttribute("y",200-R[k]+(k==="half"?-8:-8));t.setAttribute("class","rlabel");t.dataset.k=k;t.textContent=({half:"HALF",web:"MEDIUM",email:"SMALL"})[k];svg.appendChild(t)}
+function pick(k){cur=k;document.querySelectorAll(".ring,.rlabel").forEach(e=>e.classList.toggle("on",e.dataset.k===k));$("big").textContent=INFO[k][0];$("sub").textContent=INFO[k][1];const w=INFO[k][2]*1.6;$("frame").style.width=w*2+"px";$("frame").style.height=w*1.4+"px"}
+pick("email");
+async function api(path){const body={folder:$("folder").value,include_cloud:$("cloud").checked,preset:cur};
  const r=await fetch(path,{method:"POST",headers:{"X-Key":KEY,"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||"Error");return j}
 const mb=b=>(b/1048576).toFixed(1)+" MB";
-async function run(fn){try{await fn()}catch(e){msg(e.message,"bad")}}
-$("check").onclick=()=>run(async()=>{msg("Looking...");const j=await api("/api/scan");
- let t=`Found ${j.count} photos (${mb(j.bytes)}).`;if(j.skipped_cloud)t+=`\nSkipped ${j.skipped_cloud} in OneDrive/Dropbox folders.`;if(j.skipped_links)t+=`\nSkipped ${j.skipped_links} shortcut links.`;if(j.skipped_unreadable)t+=`\nCould not read ${j.skipped_unreadable}.`;msg(t,"ok")});
-$("go").onclick=()=>run(async()=>{msg("Working... this can take a minute.");const j=await api("/api/resize");
- msg(`Done. Made ${j.converted} smaller copies, ${j.already_small} were already small enough, ${j.failed} failed.\nCopies are in: ${j.out_dir}\nYour originals were not touched.`,j.failed?"bad":"ok")});
-$("undo").onclick=()=>run(async()=>{if(!confirm("Delete the copies this tool made in 'Resized copies'? Your originals are not affected."))return;const j=await api("/api/undo");
- msg(`Removed ${j.removed} copies.\nKept (not ours or changed): ${j.kept_changed+j.kept_foreign}. Already missing: ${j.kept_missing}.`,"ok")});
+async function run(fn){try{await fn()}catch(e){msg("ERROR: "+e.message,"bad")}}
+function tele(j){$("t_n").textContent=j.count;$("t_s").textContent=mb(j.bytes);$("t_k").textContent=(j.skipped_cloud+j.skipped_links)}
+$("check").onclick=()=>run(async()=>{msg("Scanning...");const j=await api("/api/scan");tele(j);let t=`${j.count} photos located (${mb(j.bytes)}).`;if(j.skipped_cloud)t+=`\n${j.skipped_cloud} skipped: cloud folder.`;if(j.skipped_links)t+=`\n${j.skipped_links} skipped: shortcut links.`;if(j.skipped_unreadable)t+=`\n${j.skipped_unreadable} unreadable.`;msg(t,"ok")});
+$("go").onclick=()=>run(async()=>{msg("Resizing...");const j=await api("/api/resize");msg(`DONE. ${j.converted} copies made, ${j.already_small} already small, ${j.failed} failed.\nSaved in: ${j.out_dir}\nOriginals untouched.`,j.failed?"bad":"ok")});
+$("undo").onclick=()=>run(async()=>{if(!confirm("Delete the copies this tool made in 'Resized copies'? Your originals are not affected."))return;const j=await api("/api/undo");msg(`REVERTED. ${j.removed} copies removed.\nKept (not ours or edited): ${j.kept_changed+j.kept_foreign}. Already gone: ${j.kept_missing}.`,"ok")});
 </script></body></html>
