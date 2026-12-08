@@ -1,0 +1,87 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. v1.0.0"
+        required: true
+      dry_run:
+        description: "true = build and attach to the run only, no tag or release"
+        required: false
+        default: "true"
+permissions:
+  contents: write
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RESIZEPHOTOS_TEST_TMP: ${{ github.workspace }}/tmp-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Prepare scratch folder
+        shell: python
+        run: |
+          import os; os.makedirs(os.environ["RESIZEPHOTOS_TEST_TMP"], exist_ok=True)
+      - run: python -m pytest -q
+      - run: python tests/smoke_exe.py "python run.py"
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    env:
+      RESIZEPHOTOS_TEST_TMP: ${{ github.workspace }}/tmp-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build ResizePhotos.exe
+        run: |
+          python -m pip install pyinstaller==6.22.3 -r requirements.txt
+          pyinstaller --onefile --name ResizePhotos --exclude-module tkinter --add-data "resizephotos/ui.html;resizephotos" run.py
+      - name: Smoke test the exe
+        shell: python
+        run: |
+          import os, subprocess, sys
+          os.makedirs(os.environ["RESIZEPHOTOS_TEST_TMP"], exist_ok=True)
+          sys.exit(subprocess.call([sys.executable, "tests/smoke_exe.py", os.path.abspath(r"dist\ResizePhotos.exe")]))
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path pkg | Out-Null
+          Copy-Item dist\ResizePhotos.exe pkg\
+          Copy-Item README.md, LICENSE pkg\
+          (Get-FileHash dist\ResizePhotos.exe -Algorithm SHA256).Hash | Out-File pkg\ResizePhotos.exe.sha256.txt -Encoding ascii
+          Compress-Archive -Path pkg\* -DestinationPath ResizePhotos-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResizePhotos-windows
+          path: ResizePhotos-windows.zip
+  release:
+    needs: build-windows
+    if: ${{ github.event.inputs.dry_run == 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ResizePhotos-windows
+      - name: Source archive
+        run: |
+          TAG="${{ github.event.inputs.version }}"
+          git archive --format=zip --prefix=resize-photos/ -o "ResizePhotos-source-$TAG.zip" HEAD
+      - name: Tag and release
+        run: |
+          TAG="${{ github.event.inputs.version }}"
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --title "Resize Photos $TAG" --notes "First release. Unsigned Windows app: SmartScreen may warn on first run, see the Limits section in the README. ResizePhotos-windows.zip has the exe, README, license and a SHA256 checksum. The source zip is this exact version of the code. Resize Photos is MIT licensed; it bundles Pillow (HPND license) inside the exe." ResizePhotos-windows.zip "ResizePhotos-source-$TAG.zip"
+        env:
+          GH_TOKEN: ${{ github.token }}
