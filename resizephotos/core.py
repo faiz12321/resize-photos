@@ -3,14 +3,18 @@
 Safety rules (hard, tested):
 - Originals are only ever read, never written.
 - Copies go to one output folder; existing files there are never overwritten
-  (a name clash gets " (2)" appended).
+  (a name clash gets " (2)" appended; files are created exclusively, so even
+  two programs running at once cannot overwrite each other).
+- A copy that would not be smaller than its original is not kept.
 - Every copy is recorded in a JSONL manifest the moment it is finished, so a
   crash mid-run still leaves a clean record.
-- Undo deletes only copies listed in the manifest whose sha256 still matches
-  the recorded fingerprint. Anything edited or unexpected is left alone.
+- Undo works only on a folder named "Resized copies" that holds a manifest with
+  our header. It deletes only files listed there, directly inside that folder,
+  whose sha256 still matches. Anything edited or unexpected is left alone.
 - OneDrive / Dropbox folders are skipped unless the caller opts in.
 - Symlinks / junctions are never followed.
-- System locations (Windows dir, Program Files, drive roots) are refused.
+- A few system locations (the Windows folder, Program Files, Program Files (x86),
+  drive roots) are refused.
 """
 
 from __future__ import annotations
@@ -95,7 +99,7 @@ class ScanResult:
 
 
 def scan(folders, include_cloud: bool = False) -> ScanResult:
-    """Enumerate candidate images under the given folders (non-recursive-safe walk)."""
+    """Enumerate images in the given folders and all their subfolders."""
     result = ScanResult()
     seen: set[str] = set()
     for raw in folders:
@@ -176,13 +180,22 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def _unique_dest(out_dir: Path, base: str, suffix: str) -> Path:
-    dest = out_dir / f"{base}{suffix}"
-    n = 2
-    while dest.exists():
-        dest = out_dir / f"{base} ({n}){suffix}"
-        n += 1
-    return dest
+_FORMATS = {".jpg": "JPEG", ".png": "PNG", ".webp": "WEBP", ".bmp": "BMP", ".tif": "TIFF", ".tiff": "TIFF"}
+
+
+def _create_exclusive(out_dir: Path, base: str, suffix: str):
+    """Create a brand-new file in out_dir. Never opens an existing one.
+
+    Returns (path, open binary file). A name clash gets " (2)", " (3)" ...
+    """
+    n = 1
+    while True:
+        name = f"{base}{suffix}" if n == 1 else f"{base} ({n}){suffix}"
+        dest = out_dir / name
+        try:
+            return dest, open(dest, "xb")
+        except FileExistsError:
+            n += 1
 
 
 def _append_manifest(manifest_path: Path, record: dict) -> None:
@@ -208,13 +221,19 @@ class ConvertStats:
     converted: int = 0
     already_small: int = 0
     failed: int = 0
+    not_smaller: int = 0
+    failed_names: list = field(default_factory=list)
     out_dir: Path | None = None
 
 
 def convert(files, out_dir: Path, mode: str, amount: int, progress=None) -> ConvertStats:
     """Resize each image into out_dir. Never overwrites; manifests every copy."""
     out_dir = Path(out_dir)
+    if out_dir.is_symlink() or _isjunction(out_dir):
+        raise UnsafePathError(f"'{out_dir.name}' is a link; refusing to write through it")
     out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.is_symlink() or _isjunction(out_dir):
+        raise UnsafePathError(f"'{out_dir.name}' is a link; refusing to write through it")
     manifest_path = init_manifest(out_dir)
     stats = ConvertStats(out_dir=out_dir)
     total = len(files)
@@ -222,6 +241,7 @@ def convert(files, out_dir: Path, mode: str, amount: int, progress=None) -> Conv
         src = Path(src)
         if progress:
             progress(i, total, src)
+        dest = None
         try:
             with Image.open(src) as img:
                 img.load()
@@ -229,32 +249,43 @@ def convert(files, out_dir: Path, mode: str, amount: int, progress=None) -> Conv
                 if new_wh is None:
                     stats.already_small += 1
                     continue
+                orig_size = list(img.size)
                 resized = img.resize(new_wh, Image.LANCZOS)
                 suffix = src.suffix.lower()
                 if suffix == ".jpeg":
                     suffix = ".jpg"
-                dest = _unique_dest(out_dir, src.stem, suffix)
                 save_kwargs = {}
-                if suffix in (".jpg",):
+                if suffix == ".jpg":
                     if img.mode not in ("RGB", "L"):
                         resized = resized.convert("RGB")
                     save_kwargs.update(quality=92, optimize=True)
-                    if "exif" in img.info:
-                        save_kwargs["exif"] = img.info["exif"]
-                    if "icc_profile" in img.info:
-                        save_kwargs["icc_profile"] = img.info["icc_profile"]
                 elif suffix == ".png":
                     save_kwargs.update(optimize=True)
-                    if "icc_profile" in img.info:
-                        save_kwargs["icc_profile"] = img.info["icc_profile"]
-                resized.save(dest, **save_kwargs)
+                elif suffix == ".webp":
+                    save_kwargs.update(quality=90)
+                if suffix in (".jpg", ".webp") and "exif" in img.info:
+                    save_kwargs["exif"] = img.info["exif"]
+                if suffix in (".jpg", ".png", ".webp") and "icc_profile" in img.info:
+                    save_kwargs["icc_profile"] = img.info["icc_profile"]
+                orig_bytes = src.stat().st_size
+                dest, fh = _create_exclusive(out_dir, src.stem, suffix)
+                with fh:
+                    resized.save(fh, format=_FORMATS.get(suffix, img.format), **save_kwargs)
+            new_bytes = dest.stat().st_size
+            if new_bytes >= orig_bytes:
+                # A "smaller copy" that is not smaller is no use: do not keep it.
+                dest.unlink()
+                dest = None
+                stats.not_smaller += 1
+                continue
             record = {
                 "tool": "resizephotos",
                 "src": str(src),
                 "dst": str(dest),
+                "name": dest.name,
                 "dst_sha256": _sha256(dest),
-                "dst_bytes": dest.stat().st_size,
-                "orig_size": list(img.size),
+                "dst_bytes": new_bytes,
+                "orig_size": orig_size,
                 "new_size": list(new_wh),
                 "mode": mode,
                 "amount": amount,
@@ -264,6 +295,13 @@ def convert(files, out_dir: Path, mode: str, amount: int, progress=None) -> Conv
             stats.converted += 1
         except Exception:
             stats.failed += 1
+            stats.failed_names.append(src.name)
+            if dest is not None:
+                # The half-written copy is ours (created exclusively above); remove it.
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
     if progress:
         progress(total, total, None)
     return stats
@@ -275,15 +313,12 @@ class UndoStats:
     kept_changed: int = 0
     kept_missing: int = 0
     kept_foreign: int = 0
+    refused: str = ""
 
 
-def undo(out_dir: Path) -> UndoStats:
-    """Remove only this tool's own verified copies. Everything else stays."""
-    out_dir = Path(out_dir)
-    manifest_path = out_dir / MANIFEST_NAME
-    stats = UndoStats()
-    if not manifest_path.exists():
-        return stats
+def _read_manifest(manifest_path: Path):
+    """Return (header_ok, records). Skips lines that are not valid records."""
+    header_ok = False
     records = []
     with open(manifest_path, "r", encoding="utf-8") as fh:
         for line in fh:
@@ -294,19 +329,53 @@ def undo(out_dir: Path) -> UndoStats:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if rec.get("tool") != "resizephotos" or "dst" not in rec:
+            if not isinstance(rec, dict) or rec.get("tool") != "resizephotos":
+                continue
+            if "manifest_version" in rec and "name" not in rec and "dst" not in rec:
+                header_ok = rec.get("manifest_version") == MANIFEST_HEADER["manifest_version"]
                 continue
             records.append(rec)
+    return header_ok, records
+
+
+def undo(out_dir: Path) -> UndoStats:
+    """Remove only this tool's own verified copies. Everything else stays."""
+    out_dir = Path(out_dir)
+    manifest_path = out_dir / MANIFEST_NAME
+    stats = UndoStats()
+    if not manifest_path.exists():
+        return stats
+    if out_dir.name.lower() != OUTPUT_FOLDER_NAME.lower():
+        stats.refused = f"Undo only works inside a folder named '{OUTPUT_FOLDER_NAME}'."
+        return stats
+    if out_dir.is_symlink() or _isjunction(out_dir):
+        stats.refused = f"'{OUTPUT_FOLDER_NAME}' is a link; nothing was deleted."
+        return stats
+    try:
+        header_ok, records = _read_manifest(manifest_path)
+    except (OSError, UnicodeDecodeError):
+        stats.refused = "The manifest could not be read; nothing was deleted."
+        return stats
+    if not header_ok:
+        stats.refused = "This folder's manifest is not one this tool wrote; nothing was deleted."
+        return stats
     for rec in records:
-        dst = Path(rec["dst"])
+        name = rec.get("name")
+        sha = rec.get("dst_sha256")
+        if (not isinstance(name, str) or not isinstance(sha, str)
+                or not name or name in (".", "..") or name != Path(name).name
+                or "/" in name or "\\" in name or name == MANIFEST_NAME):
+            stats.kept_foreign += 1
+            continue
+        dst = out_dir / name  # always directly inside the output folder
         try:
-            if dst.parent != out_dir:
-                stats.kept_foreign += 1
+            if dst.is_symlink() or not dst.is_file():
+                if dst.is_symlink():
+                    stats.kept_foreign += 1
+                else:
+                    stats.kept_missing += 1
                 continue
-            if not dst.exists():
-                stats.kept_missing += 1
-                continue
-            if _sha256(dst) != rec.get("dst_sha256"):
+            if _sha256(dst) != sha:
                 stats.kept_changed += 1
                 continue
             dst.unlink()
@@ -320,4 +389,3 @@ def undo(out_dir: Path) -> UndoStats:
     except OSError:
         pass
     return stats
-
