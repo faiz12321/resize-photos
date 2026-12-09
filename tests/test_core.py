@@ -238,3 +238,25 @@ class TestUndo(TempDirsTest):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class TestOwnOutputIgnored(unittest.TestCase):
+    def test_rerun_does_not_resize_its_own_copies(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        Image.new("RGB", (4000, 3000), "red").save(d / "a.jpg")
+        for _ in range(2):
+            res = core.scan([d])
+            assert [p.name for p in res.files] == ["a.jpg"]
+            core.convert(res.files, d / core.OUTPUT_FOLDER_NAME, "percent", 50)
+        names = sorted(p.name for p in (d / core.OUTPUT_FOLDER_NAME).glob("*.jpg"))
+        assert names == ["a (2).jpg", "a.jpg"], names
+
+    def test_any_folder_with_our_manifest_is_skipped(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        sub = d / "renamed output"
+        sub.mkdir()
+        Image.new("RGB", (100, 100), "blue").save(sub / "x.jpg")
+        (sub / core.MANIFEST_NAME).write_text("{}\n")
+        assert core.scan([d]).files == []
