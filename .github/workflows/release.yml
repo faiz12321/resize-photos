@@ -62,7 +62,7 @@ jobs:
           for f in md.files("pillow") or []:
               n = str(f).replace("\\", "/")
               if "licenses/" in n.lower() or n.upper().endswith("/LICENSE") or "/LICENSE" in n.upper():
-                  parts.append("\n===== " + n + " =====\n" + f.read_text(encoding="utf-8", errors="replace"))
+                  parts.append("\n===== " + n + " =====\n" + open(f.locate(), encoding="utf-8", errors="replace").read())
           open("THIRD-PARTY-NOTICES.txt", "w", encoding="utf-8").write("".join(parts))
           print(len(parts), "sections written")
       - name: Package
