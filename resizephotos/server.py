@@ -41,7 +41,8 @@ class App:
         out = folder / core.OUTPUT_FOLDER_NAME
         s = core.convert(res.files, out, mode, amount)
         return {"converted": s.converted, "already_small": s.already_small,
-                "failed": s.failed, "out_dir": str(out)}
+                "not_smaller": s.not_smaller, "failed": s.failed,
+                "failed_names": s.failed_names[:20], "out_dir": str(out)}
 
     def do_undo(self, body):
         folder = Path(str(body.get("folder", "")).strip().strip('"'))
@@ -50,6 +51,8 @@ class App:
         if not out.is_dir():
             raise ValueError("No 'Resized copies' folder found there.")
         s = core.undo(out)
+        if s.refused:
+            raise ValueError(s.refused)
         return {"removed": s.removed, "kept_changed": s.kept_changed,
                 "kept_missing": s.kept_missing, "kept_foreign": s.kept_foreign}
 
@@ -60,7 +63,8 @@ class App:
 
             def _ok(self):
                 host = (self.headers.get("Host") or "").split(":")[0]
-                return host in ("127.0.0.1", "localhost") and self.headers.get("X-Key") == app.key
+                return (host in ("127.0.0.1", "localhost")
+                        and secrets.compare_digest(self.headers.get("X-Key") or "", app.key))
 
             def _send(self, code, data, ctype="application/json"):
                 b = data if isinstance(data, bytes) else json.dumps(data).encode()
@@ -73,7 +77,10 @@ class App:
 
             def do_GET(self):
                 host = (self.headers.get("Host") or "").split(":")[0]
-                if host not in ("127.0.0.1", "localhost") or self.path.split("?")[0] != "/" or ("k=" + app.key) not in self.path:
+                path, _, query = self.path.partition("?")
+                given = [v[2:] for v in query.split("&") if v.startswith("k=")]
+                if (host not in ("127.0.0.1", "localhost") or path != "/"
+                        or not any(secrets.compare_digest(g, app.key) for g in given)):
                     return self._send(403, {"error": "forbidden"})
                 html = HTML_PATH.read_text(encoding="utf-8").replace("__KEY__", app.key)
                 html = html.replace("__PRESETS__", json.dumps(_public_presets()))
@@ -88,6 +95,8 @@ class App:
                     return self._send(404, {"error": "not found"})
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
+                    if n < 0 or n > 65536:
+                        return self._send(413, {"error": "request too large"})
                     body = json.loads(self.rfile.read(n) or b"{}")
                     with app.lock:
                         self._send(200, fn(body))
