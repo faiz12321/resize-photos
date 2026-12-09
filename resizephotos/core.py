@@ -115,6 +115,9 @@ def scan(folders, include_cloud: bool = False) -> ScanResult:
                 if full.is_symlink() or _isjunction(full):
                     result.skipped_links += 1
                     continue
+                # Never re-process our own output (copies of copies).
+                if d.lower() == OUTPUT_FOLDER_NAME.lower() or (full / MANIFEST_NAME).exists():
+                    continue
                 if is_cloud_path(full) and not include_cloud:
                     result.skipped_cloud += 1
                     continue
@@ -317,3 +320,4 @@ def undo(out_dir: Path) -> UndoStats:
     except OSError:
         pass
     return stats
+
